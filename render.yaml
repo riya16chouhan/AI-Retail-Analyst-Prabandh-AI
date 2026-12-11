@@ -39,4 +39,4 @@ services:
         fromService:
           type: web
           name: prabandh-ai-backend
-          property: url
+          property: hostport
