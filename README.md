@@ -69,3 +69,12 @@ $env:API_TARGET = "http://127.0.0.1:8000"
 npm start
 ```
 Production app URL: **`http://127.0.0.1:4173/`** (configurable via `HOST`, `PORT`, and `API_TARGET` environment variables).
+
+### 7. Deploy to Cloud Host (Render)
+This repo includes a [`render.yaml`](render.yaml) Blueprint that provisions:
+- `prabandh-ai-db`: Render Managed PostgreSQL (`free` plan)
+- `prabandh-ai-backend`: Python FastAPI + ML service (`rootDir: backend`)
+- `prabandh-ai-frontend`: Node.js production server (`rootDir: frontend`, serving `dist/` + proxying `/api` to the backend)
+
+1. In Render Dashboard, choose **New -> Blueprint** and connect `riya16chouhan/AI-Retail-Analyst-Prabandh-AI`.
+2. Click **Apply** to deploy all three resources and open the generated `https://prabandh-ai-frontend.onrender.com` URL.

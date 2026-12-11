@@ -8,9 +8,14 @@ const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 const DIST_DIR = path.join(__dirname, 'dist')
 
-const HOST = process.env.HOST || '127.0.0.1'
+const HOST = process.env.HOST || (process.env.RENDER ? '0.0.0.0' : '127.0.0.1')
 const PORT = Number(process.env.PORT || 4173)
-const API_TARGET = new URL(process.env.API_TARGET || 'http://127.0.0.1:8000')
+const rawApiTarget = process.env.API_TARGET || 'http://127.0.0.1:8000'
+const API_TARGET = new URL(
+  rawApiTarget.startsWith('http://') || rawApiTarget.startsWith('https://')
+    ? rawApiTarget
+    : `http://${rawApiTarget}`,
+)
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',

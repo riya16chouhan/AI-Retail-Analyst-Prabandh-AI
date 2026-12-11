@@ -1,0 +1,42 @@
+databases:
+  - name: prabandh-ai-db
+    plan: free
+    databaseName: ai_retail_analyst
+    user: prabandh_user
+
+services:
+  - type: web
+    name: prabandh-ai-backend
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.11
+      - key: DATABASE_URL
+        fromDatabase:
+          name: prabandh-ai-db
+          property: connectionString
+      - key: AUTH_SECRET
+        generateValue: true
+
+  - type: web
+    name: prabandh-ai-frontend
+    runtime: node
+    plan: free
+    rootDir: frontend
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: API_TARGET
+        fromService:
+          type: web
+          name: prabandh-ai-backend
+          property: url
