@@ -58,3 +58,14 @@ npm install
 npm run dev -- --host 127.0.0.1 --port 5173
 ```
 Open **`http://127.0.0.1:5173/`** in your browser. Use **Create Account** to create an isolated store workspace (or click **Demo Fill** if seeded: `retailer` / `Retail@123`).
+
+### 6. Deploy in Production with Node.js
+Build the React bundle and serve `dist/` + `/api` proxy through the included Node.js server ([frontend/server.js](frontend/server.js)) while FastAPI (`port 8000`) is running:
+```powershell
+cd frontend
+npm run build
+$env:PORT = "4173"
+$env:API_TARGET = "http://127.0.0.1:8000"
+npm start
+```
+Production app URL: **`http://127.0.0.1:4173/`** (configurable via `HOST`, `PORT`, and `API_TARGET` environment variables).
