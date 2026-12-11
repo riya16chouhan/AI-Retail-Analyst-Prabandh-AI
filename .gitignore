@@ -14,10 +14,11 @@ node_modules/
 frontend/node_modules/
 frontend/dist/
 
-# Large dataset & trained model artifacts
+# Large dataset, presentation & trained model artifacts
 data/*.xlsx
 data/*.csv
 backend/saved_models/
+*.pptx
 
 # OS / editor artifacts
 .DS_Store
