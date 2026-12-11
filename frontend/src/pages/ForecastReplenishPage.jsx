@@ -108,8 +108,8 @@ export default function ForecastReplenishPage() {
                   <YAxis stroke="var(--chart-axis)" fontSize={12} />
                   <Tooltip contentStyle={{ background: 'var(--chart-tooltip-bg)', border: '1px solid var(--chart-tooltip-border)', color: 'var(--text)', borderRadius: 10 }} />
                   <Legend />
-                  <Line type="monotone" dataKey="actual_qty" name="Actual Units" stroke="#38bdf8" dot={false} strokeWidth={2} />
-                  <Line type="monotone" dataKey="predicted_qty" name="AI Forecast" stroke="#10b981" strokeDasharray="4 4" strokeWidth={2.5} />
+                  <Line type="monotone" dataKey="actual_qty" name="Actual Units" stroke="#38bdf8" dot={combinedChart.length <= 25 ? { r: 3, fill: '#38bdf8' } : false} strokeWidth={2} />
+                  <Line type="monotone" dataKey="predicted_qty" name="AI Forecast" stroke="#10b981" dot={{ r: 2.5, fill: '#10b981' }} strokeDasharray="4 4" strokeWidth={2.5} />
                   <Line type="monotone" dataKey="upper_bound" name="Upper 95%" stroke="#64748b" dot={false} strokeWidth={1} />
                 </LineChart>
               </ResponsiveContainer>
@@ -120,10 +120,10 @@ export default function ForecastReplenishPage() {
             <h3 className="card-title">Top Forecast Drivers</h3>
             <div style={{ width: '100%', height: 280 }}>
               <ResponsiveContainer>
-                <BarChart data={series?.feature_importance || []} layout="vertical" margin={{ left: 30 }}>
+                <BarChart data={series?.feature_importance || []} layout="vertical" margin={{ left: 20, right: 16 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
                   <XAxis type="number" stroke="var(--chart-axis)" fontSize={11} />
-                  <YAxis type="category" dataKey="feature" stroke="var(--chart-axis)" fontSize={11} width={110} />
+                  <YAxis type="category" dataKey="feature" stroke="var(--chart-axis)" fontSize={11} width={135} />
                   <Tooltip contentStyle={{ background: 'var(--chart-tooltip-bg)', border: '1px solid var(--chart-tooltip-border)', color: 'var(--text)', borderRadius: 10 }} />
                   <Bar dataKey="importance" radius={[0, 6, 6, 0]}>
                     {(series?.feature_importance || []).map((entry, idx) => (

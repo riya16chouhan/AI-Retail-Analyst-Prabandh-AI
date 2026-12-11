@@ -36,6 +36,7 @@ def train_anomaly_models(user_id: int = 1) -> dict:
         stores_map = {s.store_id: s.name for s in db.query(Store).filter(Store.user_id == user_id).all()}
         alerts = []
         pos_anomalies = 0
+        daily_ops = None
 
         if rows:
             df = pd.DataFrame(rows, columns=["store_id", "tx_date", "qty", "total_amount", "is_cancelled"])
@@ -86,7 +87,25 @@ def train_anomaly_models(user_id: int = 1) -> dict:
                 if user_id == 1:
                     joblib.dump({"scaler": scaler, "iso": iso, "feat_cols": feat_cols}, settings.MODEL_DIR / "anomaly_iso.joblib")
 
-        # Check physical stock count discrepancies (>= 5% loss) across inventory snapshots
+        # Check physical stock count discrepancies, return spikes (early stores), and critical stock/overstock risks
+        if daily_ops is not None and len(daily_ops) < 8:
+            high_voids = daily_ops[(daily_ops["void_rate"] >= 0.05) | (daily_ops["void_lines"] >= 2)].head(4)
+            for _, r in high_voids.iterrows():
+                pos_anomalies += 1
+                alerts.append(
+                    OperationsAlert(
+                        user_id=user_id,
+                        store_id=int(r["store_id"]),
+                        sku_id=None,
+                        alert_date=r["tx_date"],
+                        alert_type="void_spike",
+                        severity="medium",
+                        anomaly_score=round(min(0.95, max(0.35, float(r["void_rate"]) * 3)), 3),
+                        description=f"{stores_map.get(int(r['store_id']), 'Store')}: Return/void rate {r['void_rate']*100:.1f}% ({int(r['void_lines'])} returns / {int(r['total_lines'])} lines)",
+                        status="open",
+                    )
+                )
+
         inv_rows = (
             db.query(InventorySnapshot, Product.name, Product.unit_cost)
             .join(Product, InventorySnapshot.sku_id == Product.sku_id)
@@ -94,6 +113,8 @@ def train_anomaly_models(user_id: int = 1) -> dict:
             .all()
         )
         shrink_count = 0
+        low_stock_alerts = 0
+        slow_stock_alerts = 0
         for inv, p_name, cost in inv_rows:
             if inv.on_hand_qty > 5:
                 shrink_pct = (inv.on_hand_qty - inv.physical_count_qty) / inv.on_hand_qty
@@ -114,6 +135,36 @@ def train_anomaly_models(user_id: int = 1) -> dict:
                                 status="open",
                             )
                         )
+            if inv.on_hand_qty <= inv.reorder_point and low_stock_alerts < 4:
+                low_stock_alerts += 1
+                alerts.append(
+                    OperationsAlert(
+                        user_id=user_id,
+                        store_id=inv.store_id,
+                        sku_id=inv.sku_id,
+                        alert_date=inv.snapshot_date,
+                        alert_type="low_stock_risk",
+                        severity="high" if inv.on_hand_qty <= inv.safety_stock else "medium",
+                        anomaly_score=round(max(0.45, min(0.95, 1.0 - (inv.days_of_supply / 20.0))), 3),
+                        description=f"Low stock alert on {p_name[:40]}: {inv.on_hand_qty} units left ({inv.days_of_supply:.1f}d supply)",
+                        status="open",
+                    )
+                )
+            elif inv.days_of_supply >= 45.0 and slow_stock_alerts < 3:
+                slow_stock_alerts += 1
+                alerts.append(
+                    OperationsAlert(
+                        user_id=user_id,
+                        store_id=inv.store_id,
+                        sku_id=inv.sku_id,
+                        alert_date=inv.snapshot_date,
+                        alert_type="slow_moving_stock",
+                        severity="low",
+                        anomaly_score=round(min(0.75, inv.days_of_supply / 180.0), 3),
+                        description=f"Slow-moving stock on {p_name[:40]}: {inv.on_hand_qty} units ({inv.days_of_supply:.0f}d supply)",
+                        status="open",
+                    )
+                )
 
         if alerts:
             db.add_all(alerts)

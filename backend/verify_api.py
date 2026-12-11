@@ -213,7 +213,10 @@ def main():
         eval_cold = client.get("/api/forecast/evaluation", headers=headers)
         assert eval_cold.status_code == 200 and eval_cold.json()["is_cold_start"] is True
         assert len(eval_cold.json()["actual_vs_predicted"]) > 0
-        print("Multi-tenant POS record-sale & cold-start predict/eval -> PASSED")
+        series_cold = client.get(f"/api/forecast/series?store_id={st0}&sku_id={sku0}", headers=headers)
+        assert series_cold.status_code == 200 and len(series_cold.json()["forecast"]) == 14
+        assert len(series_cold.json()["feature_importance"]) > 0
+        print("Multi-tenant POS record-sale & cold-start predict/eval/drivers -> PASSED")
 
         # 4. Upload richer 14-day CSV (56 rows across 4 SKUs & 8 customers) -> activates full RF + RFM + FP-Growth + IsolationForest
         lines = ["InvoiceNo,Date,StockCode,ProductName,Category,Quantity,UnitPrice,CustomerID,Country,CurrentStock"]

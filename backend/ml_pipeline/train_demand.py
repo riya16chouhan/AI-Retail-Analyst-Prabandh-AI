@@ -377,8 +377,10 @@ def train_demand_models(user_id: int = 1) -> dict:
                     {
                         "RMSE": round(rmse, 2),
                         "MAE": round(mae, 2),
+                        "R2": round(r2, 4),
+                        "test_samples": int(test_df.shape[0]) if "test_df" in locals() else 0,
                         "selected_features": len(feature_cols),
-                        "top_features": feat_imp[:5],
+                        "top_features": feat_imp[:7],
                     }
                 ),
             )

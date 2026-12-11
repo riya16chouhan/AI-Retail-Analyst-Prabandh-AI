@@ -10,7 +10,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.database import get_db
+from app.database import SessionLocal, get_db
 from app.models import (
     Customer,
     InventorySnapshot,
@@ -109,7 +109,44 @@ def _get_or_create_default_store(db: Session, user: User, store_id: Optional[int
     return store
 
 
+def refresh_inventory_metrics(db: Session, user_id: int) -> None:
+    """Recompute realistic days_of_supply, safety_stock, and reorder_point from each SKU's actual sales velocity."""
+    date_bounds = (
+        db.query(func.min(SalesTransaction.tx_date), func.max(SalesTransaction.tx_date))
+        .filter(SalesTransaction.user_id == user_id, SalesTransaction.is_cancelled == False)
+        .first()
+    )
+    if not date_bounds or not date_bounds[0] or not date_bounds[1]:
+        return
+    span_days = max(1, (date_bounds[1] - date_bounds[0]).days + 1)
+
+    vel_rows = (
+        db.query(
+            SalesTransaction.store_id,
+            SalesTransaction.sku_id,
+            func.sum(SalesTransaction.qty).label("total_qty"),
+        )
+        .filter(SalesTransaction.user_id == user_id, SalesTransaction.is_cancelled == False)
+        .group_by(SalesTransaction.store_id, SalesTransaction.sku_id)
+        .all()
+    )
+    vel_map = {(r.store_id, r.sku_id): float(r.total_qty or 0.0) / span_days for r in vel_rows}
+
+    snaps = db.query(InventorySnapshot).filter(InventorySnapshot.user_id == user_id).all()
+    for snap in snaps:
+        avg_daily = max(vel_map.get((snap.store_id, snap.sku_id), 0.1), 0.05)
+        snap.safety_stock = max(2.0, round(avg_daily * 3.0, 1))
+        snap.reorder_point = max(5.0, round(avg_daily * 7.0 * 1.25, 1))
+        snap.days_of_supply = round(min(365.0, float(snap.on_hand_qty) / avg_daily), 1)
+    db.commit()
+
+
 def _run_user_training(user_id: int) -> dict:
+    db = SessionLocal()
+    try:
+        refresh_inventory_metrics(db, user_id)
+    finally:
+        db.close()
     demand_res = train_demand_models(user_id=user_id)
     gc.collect()
     seg_res = train_segmentation_and_affinity(user_id=user_id)
@@ -488,6 +525,7 @@ def upload_store_sales_file(
 
     db.commit()
     uid = user.user_id
+    refresh_inventory_metrics(db, uid)
     store_id_val = store.store_id
     store_name_val = store.name
     del df, tx_batch, existing_products, existing_customers, existing_snaps
@@ -631,6 +669,7 @@ def record_pos_sale(
 
     db.commit()
     db.refresh(tx)
+    refresh_inventory_metrics(db, user.user_id)
     overview.invalidate_user_rollup(user.user_id)
 
     return {

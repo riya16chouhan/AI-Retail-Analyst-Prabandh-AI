@@ -683,6 +683,14 @@ def get_model_metrics(
     user: User = Depends(get_active_user),
     db: Session = Depends(get_db),
 ):
+    latest_by_mod = {}
+    for m in (
+        db.query(ModelMetric)
+        .filter(ModelMetric.user_id == user.user_id)
+        .order_by(ModelMetric.id.asc())
+        .all()
+    ):
+        latest_by_mod[m.module_name] = m
     return [
         {
             "id": m.id,
@@ -693,10 +701,7 @@ def get_model_metrics(
             "details": json.loads(m.details_json) if m.details_json else {},
             "trained_at": m.trained_at.isoformat(),
         }
-        for m in db.query(ModelMetric)
-        .filter(ModelMetric.user_id == user.user_id)
-        .order_by(ModelMetric.module_name, ModelMetric.id)
-        .all()
+        for m in sorted(latest_by_mod.values(), key=lambda r: r.module_name)
     ]
 
 
