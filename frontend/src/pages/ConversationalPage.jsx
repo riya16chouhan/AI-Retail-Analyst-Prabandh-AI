@@ -1,8 +1,9 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { Send, Bot } from 'lucide-react'
-import { api } from '../context/AppContext'
+import { api, useAuth } from '../context/AppContext'
 
 export default function ConversationalPage() {
+  const { user } = useAuth()
   const [mode, setMode] = useState('auto')
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
@@ -10,17 +11,53 @@ export default function ConversationalPage() {
     {
       sender: 'bot',
       mode: 'assistant',
-      text: 'Ask me anything in Shopper Mode ("Show gift ideas under $5") or Retail Analyst Mode ("Which stores have stockout risk?" / "Show active loss prevention alerts").',
+      text: `Loading personalized store assistant prompts for ${user?.business_name || 'your store'}...`,
       data: null,
-      suggestions: [
-        'Which stores have stockout risk?',
-        'Show active loss prevention alerts',
-        'Show gift ideas under $5',
-        'Recommend kitchen mugs or tea jars',
-        'Which products need markdown?',
-      ],
+      suggestions: [],
     },
   ])
+
+  // Load dynamic store-specific welcome text & suggested queries from the user's catalog
+  useEffect(() => {
+    api.get('/chat/suggestions')
+      .then((res) => {
+        setMessages((prev) => {
+          if (prev.length === 1 && prev[0].mode === 'assistant') {
+            return [
+              {
+                sender: 'bot',
+                mode: 'assistant',
+                text: res.data.welcome_message,
+                data: null,
+                suggestions: res.data.suggested_queries || [],
+              },
+            ]
+          }
+          return prev
+        })
+      })
+      .catch(() => {
+        setMessages((prev) => {
+          if (prev.length === 1 && prev[0].mode === 'assistant') {
+            return [
+              {
+                sender: 'bot',
+                mode: 'assistant',
+                text: `Ask me about ${user?.business_name || 'your store'} sales, stockout risks, pricing, customers, or search products in your catalog.`,
+                data: null,
+                suggestions: [
+                  'Top selling products by revenue',
+                  'Which products need restock?',
+                  'Which products need markdown?',
+                  'Show recent sales',
+                ],
+              },
+            ]
+          }
+          return prev
+        })
+      })
+  }, [user?.business_name])
 
   // Send prompt to /api/chat and append structured table results if returned
   const sendMessage = async (textOverride) => {

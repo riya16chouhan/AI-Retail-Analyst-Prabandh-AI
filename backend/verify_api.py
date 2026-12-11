@@ -251,7 +251,18 @@ def main():
             json={"store_id": st0, "sku_id": sku0, "horizon_days": 14},
         )
         assert pred_rf.status_code == 200 and pred_rf.json()["model_used"] != "MovingAvg-ColdStart"
-        print("Multi-tenant full RF + RFM + FP-Growth + IsolationForest training -> PASSED")
+
+        # Verify dynamic Store Assistant suggestions & uploaded-data chat intents
+        sug_r = client.get("/api/chat/suggestions", headers=headers)
+        assert sug_r.status_code == 200 and sug_r.json()["currency"] == "INR"
+        assert all("gift ideas under $5" not in q.lower() for q in sug_r.json()["suggested_queries"])
+        ch_shop = client.post("/api/chat", headers=headers, json={"message": "Show products under ₹200"})
+        assert ch_shop.status_code == 200 and ch_shop.json()["mode"] == "shopper" and len(ch_shop.json()["data"]) >= 1
+        ch_top = client.post("/api/chat", headers=headers, json={"message": "Top selling products by revenue"})
+        assert ch_top.status_code == 200 and ch_top.json()["intent"] == "top_products" and len(ch_top.json()["data"]) >= 1
+        ch_md = client.post("/api/chat", headers=headers, json={"message": "Which products need markdown?"})
+        assert ch_md.status_code == 200 and ch_md.json()["intent"] == "pricing_markdown"
+        print("Multi-tenant full RF + RFM + FP-Growth + IsolationForest + Store Assistant -> PASSED")
     finally:
         _cleanup_test_user(test_uid)
 
