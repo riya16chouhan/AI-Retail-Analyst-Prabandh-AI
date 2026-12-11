@@ -1,0 +1,24 @@
+# Python environments & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Environment variables & secrets
+.env
+backend/.env
+
+# Node dependencies & build output
+node_modules/
+frontend/node_modules/
+frontend/dist/
+
+# Large dataset & trained model artifacts
+data/*.xlsx
+data/*.csv
+backend/saved_models/
+
+# OS / editor artifacts
+.DS_Store
+Thumbs.db
