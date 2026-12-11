@@ -242,17 +242,17 @@ def download_csv_template(
 
 
 @router.post("/upload")
-async def upload_store_sales_file(
+def upload_store_sales_file(
     file: UploadFile = File(...),
     store_id: Optional[int] = Form(default=None),
     auto_train: bool = Form(default=True),
     user: User = Depends(get_active_user),
     db: Session = Depends(get_db),
 ):
-    # Parse spreadsheet, remove duplicates, validate quantities/prices, and separate returns
+    # Sync route runs in FastAPI threadpool so /api/health stays responsive during large uploads
     from app.routers import overview
 
-    raw_bytes = await file.read()
+    raw_bytes = file.file.read()
     if not raw_bytes:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
 
@@ -332,13 +332,21 @@ async def upload_store_sales_file(
     created_customers = 0
     inserted_sales = 0
     cancelled_rows = 0
+    tx_batch: list[SalesTransaction] = []
+
+    has_inv_col = "invoice_no" in col_map
+    has_cat_col = "category" in col_map
+    has_country_col = "country" in col_map
+    has_stock_col = "current_stock" in col_map
+    has_cust_col = "customer_id" in col_map
 
     for idx, row in df.iterrows():
         stock_code = row["_stock_code"]
         prod_name = row["_product_name"]
+        raw_cat = row[col_map["category"]] if has_cat_col else None
         category_val = (
-            str(row[col_map["category"]]).strip()[:80]
-            if "category" in col_map and pd.notna(row[col_map["category"]]) and str(row[col_map["category"]]).strip()
+            str(raw_cat).strip()[:80]
+            if raw_cat is not None and pd.notna(raw_cat) and str(raw_cat).strip()
             else (user.store_type or "General")
         )
         unit_price = round(float(row["_price_num"]), 2)
@@ -347,18 +355,20 @@ async def upload_store_sales_file(
             skipped_invalid += 1
             continue
 
+        raw_inv = row[col_map["invoice_no"]] if has_inv_col else None
         invoice_raw = (
-            str(row[col_map["invoice_no"]]).strip()[:32]
-            if "invoice_no" in col_map and pd.notna(row[col_map["invoice_no"]]) and str(row[col_map["invoice_no"]]).strip()
+            str(raw_inv).strip()[:32]
+            if raw_inv is not None and pd.notna(raw_inv) and str(raw_inv).strip()
             else f"UPL-{row['_parsed_date'].strftime('%Y%m%d')}-{idx}"
         )
         is_cancelled = raw_qty < 0 or invoice_raw.upper().startswith("C")
         abs_qty = abs(raw_qty)
         total_amount = round((-abs_qty if is_cancelled else abs_qty) * unit_price, 2)
 
+        raw_country = row[col_map["country"]] if has_country_col else None
         country_val = (
-            str(row[col_map["country"]]).strip()[:80]
-            if "country" in col_map and pd.notna(row[col_map["country"]]) and str(row[col_map["country"]]).strip()
+            str(raw_country).strip()[:80]
+            if raw_country is not None and pd.notna(raw_country) and str(raw_country).strip()
             else store.country
         )
 
@@ -388,7 +398,7 @@ async def upload_store_sales_file(
 
         # Upsert InventorySnapshot
         stock_override = None
-        if "current_stock" in col_map and pd.notna(row[col_map["current_stock"]]):
+        if has_stock_col and pd.notna(row[col_map["current_stock"]]):
             try:
                 stock_override = max(0, int(round(float(row[col_map["current_stock"]]))))
             except (ValueError, TypeError):
@@ -419,7 +429,7 @@ async def upload_store_sales_file(
 
         # Upsert Customer if provided
         customer_id = None
-        if "customer_id" in col_map and pd.notna(row[col_map["customer_id"]]):
+        if has_cust_col and pd.notna(row[col_map["customer_id"]]):
             cust_ext = str(row[col_map["customer_id"]]).strip()[:32]
             if cust_ext and cust_ext.lower() != "nan":
                 cust = existing_customers.get(cust_ext)
@@ -442,24 +452,32 @@ async def upload_store_sales_file(
                     created_customers += 1
                 customer_id = cust.customer_id
 
-        tx = SalesTransaction(
-            user_id=user.user_id,
-            invoice_no=invoice_raw,
-            tx_date=row["_parsed_date"],
-            store_id=store.store_id,
-            sku_id=product.sku_id,
-            customer_id=customer_id,
-            qty=abs_qty,
-            unit_price=unit_price,
-            discount_pct=0.0,
-            total_amount=total_amount,
-            is_cancelled=is_cancelled,
-            promo_id=None,
+        tx_batch.append(
+            SalesTransaction(
+                user_id=user.user_id,
+                invoice_no=invoice_raw,
+                tx_date=row["_parsed_date"],
+                store_id=store.store_id,
+                sku_id=product.sku_id,
+                customer_id=customer_id,
+                qty=abs_qty,
+                unit_price=unit_price,
+                discount_pct=0.0,
+                total_amount=total_amount,
+                is_cancelled=is_cancelled,
+                promo_id=None,
+            )
         )
-        db.add(tx)
         inserted_sales += 1
         if is_cancelled:
             cancelled_rows += 1
+        if len(tx_batch) >= 5000:
+            db.bulk_save_objects(tx_batch)
+            tx_batch.clear()
+
+    if tx_batch:
+        db.bulk_save_objects(tx_batch)
+        tx_batch.clear()
 
     db.commit()
     overview.invalidate_user_rollup(user.user_id)

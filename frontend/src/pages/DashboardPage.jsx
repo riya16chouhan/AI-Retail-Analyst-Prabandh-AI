@@ -151,7 +151,7 @@ export default function DashboardPage({ onNavigate }) {
   if (!data) {
     return (
       <div className="card">
-        <div className="error-banner">{error || 'Unable to load Command Center data.'}</div>
+        <div className="error-banner">{error || 'Unable to load Store Overview data (server may be waking up; retry shortly).'}</div>
         <button type="button" className="btn btn-primary" onClick={() => fetchKpis()}>Retry</button>
       </div>
     )

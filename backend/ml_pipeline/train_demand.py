@@ -4,6 +4,7 @@ SelectFromModel feature selection, RobustScaler normalization, multi-model
 chronological validation, and MovingAvg Cold-Start fallback.
 """
 import json
+import os
 import sys
 from datetime import timedelta
 from pathlib import Path
@@ -143,23 +144,31 @@ def _attach_train_encodings(train_df: pd.DataFrame, target_df: pd.DataFrame) -> 
 
 
 def _candidate_models() -> list[tuple[str, object]]:
+    is_cloud_free = bool(os.getenv("RENDER"))
+    jobs = 1 if is_cloud_free else 4
+    trees = 90 if is_cloud_free else 180
     return [
         (
             "RandomForestRegressor",
             RandomForestRegressor(
-                n_estimators=180, max_depth=12, min_samples_leaf=5, max_features=0.7, n_jobs=4, random_state=42
+                n_estimators=trees, max_depth=12, min_samples_leaf=5, max_features=0.7, n_jobs=jobs, random_state=42
             ),
         ),
         (
             "ExtraTreesRegressor",
             ExtraTreesRegressor(
-                n_estimators=180, max_depth=10, min_samples_leaf=8, max_features=0.75, n_jobs=4, random_state=42
+                n_estimators=trees, max_depth=10, min_samples_leaf=8, max_features=0.75, n_jobs=jobs, random_state=42
             ),
         ),
         (
             "HistGradientBoostingRegressor",
             HistGradientBoostingRegressor(
-                max_iter=200, max_depth=5, learning_rate=0.05, min_samples_leaf=20, l2_regularization=2.0, random_state=42
+                max_iter=120 if is_cloud_free else 200,
+                max_depth=5,
+                learning_rate=0.05,
+                min_samples_leaf=20,
+                l2_regularization=2.0,
+                random_state=42,
             ),
         ),
         (
@@ -246,7 +255,8 @@ def train_demand_models(user_id: int = 1) -> dict:
         y_test_raw = test_df["qty"].values
         thresh = "0.35*mean" if float(train_df["qty"].skew()) > 1.5 else "0.2*mean"
 
-        selector_rf = RandomForestRegressor(n_estimators=80, max_depth=10, min_samples_leaf=4, n_jobs=4, random_state=42)
+        selector_jobs = 1 if os.getenv("RENDER") else 4
+        selector_rf = RandomForestRegressor(n_estimators=80, max_depth=10, min_samples_leaf=4, n_jobs=selector_jobs, random_state=42)
         selector_rf.fit(train_df[candidate_cols], y_train_raw)
         sfm = SelectFromModel(selector_rf, threshold=thresh, prefit=True)
         feature_cols = [c for c, keep in zip(candidate_cols, sfm.get_support()) if keep]

@@ -100,8 +100,7 @@ export default function StoreDataPage() {
       formData.append('auto_train', String(autoTrain))
 
       const res = await api.post('/store-data/upload', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-        timeout: 120000,
+        timeout: 180000,
       })
       setUploadResult(res.data)
       setBanner(
@@ -110,7 +109,16 @@ export default function StoreDataPage() {
       setSelectedFile(null)
       await loadData()
     } catch (err) {
-      setError(err?.response?.data?.detail || 'Upload failed. Check your spreadsheet columns and try again.')
+      const detail = err?.response?.data?.detail
+      if (detail) {
+        setError(detail)
+      } else if (err?.code === 'ECONNABORTED') {
+        setError('Upload timed out while processing. Uncheck auto-retrain or upload in smaller CSV batches.')
+      } else if (err?.response?.status >= 500) {
+        setError(`Server busy or restarting (HTTP ${err.response.status}). Wait 30s and retry with a smaller CSV batch.`)
+      } else {
+        setError('Upload failed. Check your spreadsheet columns and try again.')
+      }
     } finally {
       setUploading(false)
     }
