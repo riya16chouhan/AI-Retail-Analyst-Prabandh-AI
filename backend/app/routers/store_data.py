@@ -1,3 +1,4 @@
+import gc
 import io
 import re
 from datetime import date, datetime
@@ -110,8 +111,11 @@ def _get_or_create_default_store(db: Session, user: User, store_id: Optional[int
 
 def _run_user_training(user_id: int) -> dict:
     demand_res = train_demand_models(user_id=user_id)
+    gc.collect()
     seg_res = train_segmentation_and_affinity(user_id=user_id)
+    gc.collect()
     anom_res = train_anomaly_models(user_id=user_id)
+    gc.collect()
     return {
         "demand": demand_res,
         "segmentation": seg_res,
@@ -264,6 +268,9 @@ def upload_store_sales_file(
             df = pd.read_csv(io.BytesIO(raw_bytes))
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Could not read file as CSV or Excel: {exc}")
+    finally:
+        del raw_bytes
+        gc.collect()
 
     if df.empty:
         raise HTTPException(status_code=400, detail="Uploaded spreadsheet has 0 rows.")
@@ -453,42 +460,48 @@ def upload_store_sales_file(
                 customer_id = cust.customer_id
 
         tx_batch.append(
-            SalesTransaction(
-                user_id=user.user_id,
-                invoice_no=invoice_raw,
-                tx_date=row["_parsed_date"],
-                store_id=store.store_id,
-                sku_id=product.sku_id,
-                customer_id=customer_id,
-                qty=abs_qty,
-                unit_price=unit_price,
-                discount_pct=0.0,
-                total_amount=total_amount,
-                is_cancelled=is_cancelled,
-                promo_id=None,
-            )
+            {
+                "user_id": user.user_id,
+                "invoice_no": invoice_raw,
+                "tx_date": row["_parsed_date"],
+                "store_id": store.store_id,
+                "sku_id": product.sku_id,
+                "customer_id": customer_id,
+                "qty": abs_qty,
+                "unit_price": unit_price,
+                "discount_pct": 0.0,
+                "total_amount": total_amount,
+                "is_cancelled": is_cancelled,
+                "promo_id": None,
+            }
         )
         inserted_sales += 1
         if is_cancelled:
             cancelled_rows += 1
-        if len(tx_batch) >= 5000:
-            db.bulk_save_objects(tx_batch)
+        if len(tx_batch) >= 2500:
+            db.execute(SalesTransaction.__table__.insert(), tx_batch)
             tx_batch.clear()
 
     if tx_batch:
-        db.bulk_save_objects(tx_batch)
+        db.execute(SalesTransaction.__table__.insert(), tx_batch)
         tx_batch.clear()
 
     db.commit()
-    overview.invalidate_user_rollup(user.user_id)
+    uid = user.user_id
+    store_id_val = store.store_id
+    store_name_val = store.name
+    del df, tx_batch, existing_products, existing_customers, existing_snaps
+    db.expunge_all()
+    gc.collect()
+    overview.invalidate_user_rollup(uid)
 
-    training_result = _run_user_training(user.user_id) if auto_train else None
+    training_result = _run_user_training(uid) if auto_train else None
 
     return {
         "status": "uploaded",
         "filename": file.filename,
-        "store_id": store.store_id,
-        "store_name": store.name,
+        "store_id": store_id_val,
+        "store_name": store_name_val,
         "rows_inserted": inserted_sales,
         "cancelled_or_returns": cancelled_rows,
         "products_created": created_products,

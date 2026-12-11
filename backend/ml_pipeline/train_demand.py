@@ -3,6 +3,7 @@ Per-user Unit-Level Demand Prediction with EDA-driven preprocessing,
 SelectFromModel feature selection, RobustScaler normalization, multi-model
 chronological validation, and MovingAvg Cold-Start fallback.
 """
+import gc
 import json
 import os
 import sys
@@ -63,12 +64,15 @@ def build_daily_panel(db, user_id: int) -> pd.DataFrame:
         .sort_values(["store_id", "sku_id", "date"])
     )
 
+    pair_limit = 40 if os.getenv("RENDER") else 80
     pair_counts = daily.groupby(["store_id", "sku_id"]).size().reset_index(name="n")
     min_obs = 18 if len(daily) > 500 else 3
-    active_pairs = pair_counts[pair_counts["n"] >= min_obs].sort_values("n", ascending=False).head(80)
+    active_pairs = pair_counts[pair_counts["n"] >= min_obs].sort_values("n", ascending=False).head(pair_limit)
     if active_pairs.empty:
-        active_pairs = pair_counts.sort_values("n", ascending=False).head(80)
+        active_pairs = pair_counts.sort_values("n", ascending=False).head(pair_limit)
     daily = daily.merge(active_pairs[["store_id", "sku_id"]], on=["store_id", "sku_id"], how="inner")
+    del rows, df, pair_counts, active_pairs
+    gc.collect()
 
     # Apply gentle 95th-percentile outlier capping only when demand is strongly skewed
     if len(daily) >= 20 and float(daily["qty"].skew()) > 2.0:
@@ -146,24 +150,25 @@ def _attach_train_encodings(train_df: pd.DataFrame, target_df: pd.DataFrame) -> 
 def _candidate_models() -> list[tuple[str, object]]:
     is_cloud_free = bool(os.getenv("RENDER"))
     jobs = 1 if is_cloud_free else 4
-    trees = 90 if is_cloud_free else 180
+    trees = 45 if is_cloud_free else 180
+    depth = 8 if is_cloud_free else 12
     return [
         (
             "RandomForestRegressor",
             RandomForestRegressor(
-                n_estimators=trees, max_depth=12, min_samples_leaf=5, max_features=0.7, n_jobs=jobs, random_state=42
+                n_estimators=trees, max_depth=depth, min_samples_leaf=5, max_features=0.7, n_jobs=jobs, random_state=42
             ),
         ),
         (
             "ExtraTreesRegressor",
             ExtraTreesRegressor(
-                n_estimators=trees, max_depth=10, min_samples_leaf=8, max_features=0.75, n_jobs=jobs, random_state=42
+                n_estimators=trees, max_depth=min(depth, 10), min_samples_leaf=8, max_features=0.75, n_jobs=jobs, random_state=42
             ),
         ),
         (
             "HistGradientBoostingRegressor",
             HistGradientBoostingRegressor(
-                max_iter=120 if is_cloud_free else 200,
+                max_iter=90 if is_cloud_free else 200,
                 max_depth=5,
                 learning_rate=0.05,
                 min_samples_leaf=20,
@@ -255,14 +260,19 @@ def train_demand_models(user_id: int = 1) -> dict:
         y_test_raw = test_df["qty"].values
         thresh = "0.35*mean" if float(train_df["qty"].skew()) > 1.5 else "0.2*mean"
 
-        selector_jobs = 1 if os.getenv("RENDER") else 4
-        selector_rf = RandomForestRegressor(n_estimators=80, max_depth=10, min_samples_leaf=4, n_jobs=selector_jobs, random_state=42)
+        is_cloud_free = bool(os.getenv("RENDER"))
+        selector_jobs = 1 if is_cloud_free else 4
+        selector_trees = 35 if is_cloud_free else 80
+        selector_rf = RandomForestRegressor(n_estimators=selector_trees, max_depth=8, min_samples_leaf=4, n_jobs=selector_jobs, random_state=42)
         selector_rf.fit(train_df[candidate_cols], y_train_raw)
         sfm = SelectFromModel(selector_rf, threshold=thresh, prefit=True)
         feature_cols = [c for c, keep in zip(candidate_cols, sfm.get_support()) if keep]
         if len(feature_cols) < 5:
             ranked = sorted(zip(candidate_cols, selector_rf.feature_importances_), key=lambda x: x[1], reverse=True)
             feature_cols = [c for c, _ in ranked[:8]]
+        sel_map = dict(zip(candidate_cols, selector_rf.feature_importances_))
+        del selector_rf, sfm
+        gc.collect()
 
         # Compare candidate models on an internal 80/20 chronological validation split of train_df
         val_cut = train_df["date"].quantile(0.80)
@@ -284,6 +294,9 @@ def train_demand_models(user_id: int = 1) -> dict:
             if va_rmse < best_val_rmse:
                 best_val_rmse = va_rmse
                 best_name = name
+            del mdl, va_pred
+        del sub_tr, sub_va
+        gc.collect()
 
         # Refit winning model on the full training split and evaluate on unseen holdout test_df
         winning_model = dict(_candidate_models())[best_name]
@@ -298,7 +311,6 @@ def train_demand_models(user_id: int = 1) -> dict:
         if hasattr(winning_model, "feature_importances_"):
             importances = winning_model.feature_importances_
         else:
-            sel_map = dict(zip(candidate_cols, selector_rf.feature_importances_))
             importances = np.array([sel_map[c] for c in feature_cols], dtype=float)
             importances = importances / max(float(importances.sum()), 1e-9)
 
@@ -348,9 +360,11 @@ def train_demand_models(user_id: int = 1) -> dict:
             "overall_eval": overall_eval,
             "per_sku_eval": per_sku_eval,
         }
-        joblib.dump(artifact, model_dir / "demand_ml.joblib")
+        joblib.dump(artifact, model_dir / "demand_ml.joblib", compress=3)
         if user_id == 1:
-            joblib.dump(artifact, settings.MODEL_DIR / "demand_ml.joblib")
+            joblib.dump(artifact, settings.MODEL_DIR / "demand_ml.joblib", compress=3)
+        del artifact, train_df, test_df, test_eval_df, daily_eval
+        gc.collect()
 
         db.add(
             ModelMetric(
@@ -408,6 +422,8 @@ def train_demand_models(user_id: int = 1) -> dict:
                 hist_qty.append(pred)
 
         db.execute(DemandForecast.__table__.insert(), forecast_rows)
+        del winning_model, panel, forecast_rows
+        gc.collect()
         db.commit()
         return {"status": "trained", "model": best_name, "r2": round(r2, 4), "rmse": round(rmse, 2), "mae": round(mae, 2)}
     finally:

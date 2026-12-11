@@ -2,7 +2,9 @@
 Per-user Simplified Store Operations & Loss Prevention Anomaly Detection (IsolationForest)
 with safe Cold-Start fallback for small stores.
 """
+import gc
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -37,11 +39,13 @@ def train_anomaly_models(user_id: int = 1) -> dict:
 
         if rows:
             df = pd.DataFrame(rows, columns=["store_id", "tx_date", "qty", "total_amount", "is_cancelled"])
+            del rows
             daily_ops = df.groupby(["store_id", "tx_date"], as_index=False).agg(
                 total_lines=("qty", "count"),
                 void_lines=("is_cancelled", "sum"),
                 gross_revenue=("total_amount", "sum"),
             )
+            del df
             daily_ops["void_rate"] = daily_ops["void_lines"] / daily_ops["total_lines"].clip(lower=1)
 
             # Flag unusual store-days by transaction volume and void/return rate
@@ -50,7 +54,8 @@ def train_anomaly_models(user_id: int = 1) -> dict:
                 scaler = RobustScaler()
                 X_scaled = scaler.fit_transform(daily_ops[feat_cols].fillna(0.0))
 
-                iso = IsolationForest(contamination=0.05 if len(daily_ops) < 100 else 0.03, n_estimators=100, random_state=42)
+                n_est = 60 if os.getenv("RENDER") else 100
+                iso = IsolationForest(contamination=0.05 if len(daily_ops) < 100 else 0.03, n_estimators=n_est, random_state=42)
                 iso_pred = iso.fit_predict(X_scaled)
                 raw_scores = -iso.decision_function(X_scaled)
                 norm_scores = (raw_scores - raw_scores.min()) / max(raw_scores.max() - raw_scores.min(), 1e-6)

@@ -2,7 +2,9 @@
 Per-user Customer Segmentation (RFM + scaler-tuned K-Means + 2D PCA) and
 FP-Growth Market Basket Rules with adaptive support and Cold-Start fallback.
 """
+import gc
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -50,6 +52,7 @@ def train_segmentation_and_affinity(user_id: int = 1) -> dict:
             return {"status": "empty", "clusters": 0, "rules": 0}
 
         df = pd.DataFrame(rows, columns=["invoice_no", "tx_date", "customer_id", "sku_id", "total_amount"])
+        del rows
         df["tx_date"] = pd.to_datetime(df["tx_date"])
         max_date = df["tx_date"].max()
 
@@ -128,24 +131,35 @@ def train_segmentation_and_affinity(user_id: int = 1) -> dict:
                     c.pca_y = float(info["pca_y"])
 
         # FP-Growth Market Basket Rules with adaptive support and customer-day session fallback
+        is_cloud_free = bool(os.getenv("RENDER"))
+        sku_cap = 60 if is_cloud_free else 100
+        basket_cap = 4000 if is_cloud_free else 12000
+
         prod_map = {p.sku_id: (p.stock_code, p.name) for p in db.query(Product).filter(Product.user_id == user_id).all()}
-        top_basket_skus = df["sku_id"].value_counts().head(100).index
+        top_basket_skus = df["sku_id"].value_counts().head(sku_cap).index
         basket_df = df[df["sku_id"].isin(top_basket_skus)].copy()
-        baskets = [b for b in basket_df.groupby("invoice_no")["sku_id"].apply(lambda s: list(set(s))).tolist() if len(b) >= 2][:12000]
+        del df
+        baskets = [b for b in basket_df.groupby("invoice_no")["sku_id"].apply(lambda s: list(set(s))).tolist() if len(b) >= 2][:basket_cap]
 
         if len(baskets) < 3 and basket_df["customer_id"].notna().any():
             # Fall back to same-day customer baskets when POS logs 1 item per bill
             day_df = basket_df.dropna(subset=["customer_id"]).copy()
             day_df["session_key"] = day_df["customer_id"].astype(str) + "_" + day_df["tx_date"].dt.strftime("%Y-%m-%d")
-            baskets = [b for b in day_df.groupby("session_key")["sku_id"].apply(lambda s: list(set(s))).tolist() if len(b) >= 2][:12000]
+            baskets = [b for b in day_df.groupby("session_key")["sku_id"].apply(lambda s: list(set(s))).tolist() if len(b) >= 2][:basket_cap]
+            del day_df
+        del basket_df
+        gc.collect()
 
         rules_count = 0
-        if len(baskets) >= 3:
+        n_baskets = len(baskets)
+        if n_baskets >= 3:
             te = TransactionEncoder()
-            basket_matrix = pd.DataFrame(te.fit(baskets).transform(baskets), columns=te.columns_)
+            basket_matrix = pd.DataFrame(te.fit(baskets).transform(baskets), columns=te.columns_, dtype=bool)
+            del baskets, te
+            gc.collect()
 
             rules_df = pd.DataFrame()
-            sup_candidates = (0.015, 0.005, 0.002) if len(baskets) >= 200 else (max(0.05, 2.0 / len(baskets)),)
+            sup_candidates = (0.015, 0.005, 0.002) if n_baskets >= 200 else (max(0.05, 2.0 / n_baskets),)
             for min_sup in sup_candidates:
                 freq_items = fpgrowth(basket_matrix, min_support=min_sup, use_colnames=True)
                 if freq_items.empty:

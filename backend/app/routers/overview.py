@@ -1,6 +1,8 @@
 import csv
+import gc
 import io
 import json
+from collections import OrderedDict
 from datetime import date, timedelta
 import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -26,8 +28,9 @@ from app.schemas import ProductCreateRequest
 
 router = APIRouter(prefix="/api/overview", tags=["Overview & Metadata"])
 
-# Compact per-user daily rollup cache for sub-50ms interactive filtering
-_ROLLUP_CACHE: dict[int, pd.DataFrame] = {}
+# Compact LRU-bounded per-user daily rollup cache (caps peak RAM on 512MB cloud tier)
+_ROLLUP_CACHE: OrderedDict[int, pd.DataFrame] = OrderedDict()
+_MAX_ROLLUP_USERS = 2
 
 _EMPTY_ROLLUP_COLS = [
     "tx_date",
@@ -45,15 +48,26 @@ _EMPTY_ROLLUP_COLS = [
 ]
 
 
+def _set_rollup_cache(user_id: int, df: pd.DataFrame) -> None:
+    if user_id in _ROLLUP_CACHE:
+        _ROLLUP_CACHE.move_to_end(user_id)
+    _ROLLUP_CACHE[user_id] = df
+    while len(_ROLLUP_CACHE) > _MAX_ROLLUP_USERS:
+        _ROLLUP_CACHE.popitem(last=False)
+        gc.collect()
+
+
 def invalidate_user_rollup(user_id: int) -> None:
     """Clear the cached rollup DataFrame after a user imports data or logs a sale."""
     _ROLLUP_CACHE.pop(user_id, None)
+    gc.collect()
 
 
 def get_rollup_df(db: Session, user_id: int = 1) -> pd.DataFrame:
     """Build or return the cached daily sales DataFrame for fast filter queries."""
     cached = _ROLLUP_CACHE.get(user_id)
     if cached is not None:
+        _ROLLUP_CACHE.move_to_end(user_id)
         return cached
 
     rows = (
@@ -81,13 +95,14 @@ def get_rollup_df(db: Session, user_id: int = 1) -> pd.DataFrame:
     )
     if not rows:
         empty_df = pd.DataFrame(columns=_EMPTY_ROLLUP_COLS)
-        _ROLLUP_CACHE[user_id] = empty_df
+        _set_rollup_cache(user_id, empty_df)
         return empty_df
 
     df = pd.DataFrame(
         rows,
         columns=["tx_date", "store_id", "sku_id", "is_cancelled", "country", "qty", "revenue", "tx_lines"],
     )
+    del rows
     prod_df = pd.DataFrame(
         db.query(Product.sku_id, Product.stock_code, Product.name, Product.category)
         .filter(Product.user_id == user_id)
@@ -95,11 +110,12 @@ def get_rollup_df(db: Session, user_id: int = 1) -> pd.DataFrame:
         columns=["sku_id", "stock_code", "product_name", "category"],
     )
     df = df.merge(prod_df, on="sku_id", how="left")
+    del prod_df
     df["ym"] = pd.to_datetime(df["tx_date"]).dt.strftime("%Y-%m")
-    df["qty"] = df["qty"].astype(int)
-    df["revenue"] = df["revenue"].astype(float)
-    df["tx_lines"] = df["tx_lines"].astype(int)
-    _ROLLUP_CACHE[user_id] = df
+    df["qty"] = df["qty"].astype("int32")
+    df["revenue"] = df["revenue"].astype("float32")
+    df["tx_lines"] = df["tx_lines"].astype("int32")
+    _set_rollup_cache(user_id, df)
     return df
 
 
