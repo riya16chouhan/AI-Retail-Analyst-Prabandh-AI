@@ -90,21 +90,44 @@ export default function OperationsModelsPage() {
           </div>
 
           <h4 style={{ margin: '0 0 0.6rem', fontSize: '0.92rem', color: 'var(--text-muted)' }}>
-            Actual vs. Predicted Daily Holdout Sales
+            {evalData.is_cold_start
+              ? 'Actual vs. MovingAvg Baseline Daily Sales'
+              : 'Actual vs. Predicted Daily Holdout Sales'}
           </h4>
-          <div style={{ width: '100%', height: 260 }}>
-            <ResponsiveContainer>
-              <LineChart data={evalData.actual_vs_predicted || []}>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
-                <XAxis dataKey="date" stroke="var(--chart-axis)" fontSize={11} />
-                <YAxis stroke="var(--chart-axis)" fontSize={12} />
-                <Tooltip contentStyle={{ background: 'var(--chart-tooltip-bg)', border: '1px solid var(--chart-tooltip-border)', color: 'var(--text)', borderRadius: 10 }} />
-                <Legend />
-                <Line type="monotone" dataKey="actual_qty" name="Actual Sales" stroke="#38bdf8" strokeWidth={2} dot={false} />
-                <Line type="monotone" dataKey="predicted_qty" name="RF Predicted" stroke="#10b981" strokeWidth={2} dot={false} />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
+          {(evalData.actual_vs_predicted || []).length === 0 ? (
+            <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: '0.86rem' }}>
+              No sales data uploaded yet to plot forecast accuracy. Upload CSV/XLSX data in My Store Data first.
+            </p>
+          ) : (
+            <div style={{ width: '100%', height: 260 }}>
+              <ResponsiveContainer>
+                <LineChart data={evalData.actual_vs_predicted || []}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
+                  <XAxis dataKey="date" stroke="var(--chart-axis)" fontSize={11} />
+                  <YAxis stroke="var(--chart-axis)" fontSize={12} />
+                  <Tooltip contentStyle={{ background: 'var(--chart-tooltip-bg)', border: '1px solid var(--chart-tooltip-border)', color: 'var(--text)', borderRadius: 10 }} />
+                  <Legend />
+                  <Line
+                    type="monotone"
+                    dataKey="actual_qty"
+                    name="Actual Sales"
+                    stroke="#38bdf8"
+                    strokeWidth={2.2}
+                    dot={evalData.is_cold_start ? { r: 3.5, fill: '#38bdf8' } : false}
+                    connectNulls={false}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="predicted_qty"
+                    name={evalData.is_cold_start ? 'MovingAvg Predicted' : 'ML Predicted'}
+                    stroke="#10b981"
+                    strokeWidth={2.2}
+                    dot={evalData.is_cold_start ? { r: 3.5, fill: '#10b981' } : false}
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          )}
         </div>
       )}
 

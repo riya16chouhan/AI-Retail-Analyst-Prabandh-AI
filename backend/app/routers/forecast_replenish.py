@@ -131,23 +131,84 @@ def get_model_evaluation(
     user: User = Depends(get_active_user),
     db: Session = Depends(get_db),
 ):
-    """Return RandomForestRegressor MAE/RMSE/R2 evaluation or Cold-Start baseline info."""
+    """Return trained ML holdout evaluation or walk-forward MovingAvg baseline chart & metrics."""
     ml_path = _resolve_demand_model_path(user.user_id)
     if ml_path is None:
-        has_cold = (
-            db.query(DemandForecast.id)
-            .filter(DemandForecast.user_id == user.user_id)
-            .first()
-            is not None
+        daily_q = db.query(SalesTransaction.tx_date, func.sum(SalesTransaction.qty).label("qty")).filter(
+            SalesTransaction.user_id == user.user_id,
+            SalesTransaction.is_cancelled == False,
         )
-        if has_cold:
+        if sku_id:
+            daily_q = daily_q.filter(SalesTransaction.sku_id == sku_id)
+        daily_rows = (
+            daily_q.group_by(SalesTransaction.tx_date)
+            .order_by(SalesTransaction.tx_date.asc())
+            .all()
+        )
+
+        fc_q = db.query(DemandForecast.forecast_date, func.sum(DemandForecast.predicted_qty).label("pq")).filter(
+            DemandForecast.user_id == user.user_id
+        )
+        if sku_id:
+            fc_q = fc_q.filter(DemandForecast.sku_id == sku_id)
+        fc_rows = (
+            fc_q.group_by(DemandForecast.forecast_date)
+            .order_by(DemandForecast.forecast_date.asc())
+            .limit(14)
+            .all()
+        )
+
+        if daily_rows or fc_rows:
+            series = []
+            qtys = [float(r.qty or 0) for r in daily_rows]
+            for idx, r in enumerate(daily_rows):
+                pred_val = qtys[0] if idx == 0 else float(np.mean(qtys[max(0, idx - 7) : idx]))
+                series.append(
+                    {
+                        "date": str(r.tx_date),
+                        "actual_qty": round(qtys[idx], 2),
+                        "predicted_qty": round(pred_val, 2),
+                    }
+                )
+
+            # Compute walk-forward MovingAvg accuracy metrics when >= 2 historical days exist
+            metrics = {}
+            if len(qtys) >= 2:
+                y_true = np.array(qtys[1:], dtype=float)
+                y_pred = np.array([pt["predicted_qty"] for pt in series[1:]], dtype=float)
+                errs = y_true - y_pred
+                mae = float(np.mean(np.abs(errs)))
+                rmse = float(np.sqrt(np.mean(errs ** 2)))
+                ss_tot = float(np.sum((y_true - np.mean(y_true)) ** 2))
+                r2 = float(1.0 - np.sum(errs ** 2) / ss_tot) if ss_tot > 1e-9 else (1.0 if mae < 1e-9 else 0.0)
+                metrics = {
+                    "MAE": round(mae, 2),
+                    "RMSE": round(rmse, 2),
+                    "R2": round(max(-1.0, min(1.0, r2)), 4),
+                    "test_samples": int(len(y_true)),
+                }
+
+            # Append future MovingAvg forecast horizon when historical days are sparse
+            if fc_rows and len(series) < 10:
+                last_hist = daily_rows[-1].tx_date if daily_rows else None
+                for f_date, f_qty in fc_rows:
+                    if last_hist is None or f_date > last_hist:
+                        series.append(
+                            {
+                                "date": str(f_date),
+                                "actual_qty": None,
+                                "predicted_qty": round(float(f_qty or 0), 2),
+                            }
+                        )
+
             return {
                 "model_name": "MovingAvg (Cold-Start Baseline)",
-                "metrics": {},
-                "actual_vs_predicted": [],
-                "scope": "Cold-Start Baseline (<40 daily SKU points across 8+ days; add more sales to train RandomForest)",
+                "metrics": metrics,
+                "actual_vs_predicted": series,
+                "scope": "Cold-Start 7-Day MovingAvg Walk-Forward + Horizon (<40 daily SKU points across 8+ days)",
                 "is_cold_start": True,
             }
+
         return {
             "model_name": "Not Trained Yet",
             "metrics": {},

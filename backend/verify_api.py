@@ -210,7 +210,10 @@ def main():
         assert pred_cold.status_code == 200 and pred_cold.json()["model_used"] == "MovingAvg-ColdStart", (
             f"Expected MovingAvg-ColdStart, got {pred_cold.status_code}: {pred_cold.text}"
         )
-        print("Multi-tenant POS record-sale & cold-start predict -> PASSED")
+        eval_cold = client.get("/api/forecast/evaluation", headers=headers)
+        assert eval_cold.status_code == 200 and eval_cold.json()["is_cold_start"] is True
+        assert len(eval_cold.json()["actual_vs_predicted"]) > 0
+        print("Multi-tenant POS record-sale & cold-start predict/eval -> PASSED")
 
         # 4. Upload richer 14-day CSV (56 rows across 4 SKUs & 8 customers) -> activates full RF + RFM + FP-Growth + IsolationForest
         lines = ["InvoiceNo,Date,StockCode,ProductName,Category,Quantity,UnitPrice,CustomerID,Country,CurrentStock"]
