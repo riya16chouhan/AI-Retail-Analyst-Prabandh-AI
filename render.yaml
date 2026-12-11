@@ -36,7 +36,4 @@ services:
       - key: HOST
         value: 0.0.0.0
       - key: API_TARGET
-        fromService:
-          type: web
-          name: prabandh-ai-backend
-          property: hostport
+        value: https://prabandh-ai-backend.onrender.com
