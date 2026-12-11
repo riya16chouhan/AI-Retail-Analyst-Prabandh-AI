@@ -15,13 +15,15 @@ Multi-tenant retail analytics, demand forecasting, and inventory management app 
 - `backend/ml_pipeline/`: Preprocessing, MySQL seeding, and demand, segmentation, and anomaly trainers.
 - `frontend/src/`: React UI pages, shared theme/auth/currency context, and CSS styling.
 
-## Run Locally
-```powershell
-# Backend (port 8000)
-cd backend
+## Run Locally 
+1. Seed MySQL & train initial demo models (optional if already seeded)
+cd D:\ai-retail-analyst\backend
+.\.venv\Scripts\python.exe -u ml_pipeline\run_all.py
+
+# 2. Start FastAPI backend
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 
-# Frontend (port 5173)
-cd frontend
+# 3. Start React frontend
+$env:PATH = "D:\nodejs;" + $env:PATH
+cd D:\ai-retail-analyst\frontend
 npm run dev -- --host 127.0.0.1 --port 5173
-```
