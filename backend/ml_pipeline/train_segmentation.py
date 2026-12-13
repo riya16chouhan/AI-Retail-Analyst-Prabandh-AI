@@ -111,8 +111,6 @@ def train_segmentation_and_affinity(user_id: int = 1) -> dict:
                         "cluster_to_label": cluster_to_label,
                     }
                     joblib.dump(bundle, model_dir / "segmentation_rfm.joblib")
-                    if user_id == 1:
-                        joblib.dump(bundle, settings.MODEL_DIR / "segmentation_rfm.joblib")
                 else:
                     rfm["cluster"], rfm["pca_x"], rfm["pca_y"], rfm["segment_label"] = 0, 0.0, 0.0, "Regular Buyers"
             else:

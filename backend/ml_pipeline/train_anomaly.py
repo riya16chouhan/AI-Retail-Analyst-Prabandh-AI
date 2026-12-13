@@ -84,8 +84,6 @@ def train_anomaly_models(user_id: int = 1) -> dict:
                         )
                     )
                 joblib.dump({"scaler": scaler, "iso": iso, "feat_cols": feat_cols}, model_dir / "anomaly_iso.joblib")
-                if user_id == 1:
-                    joblib.dump({"scaler": scaler, "iso": iso, "feat_cols": feat_cols}, settings.MODEL_DIR / "anomaly_iso.joblib")
 
         # Check physical stock count discrepancies, return spikes (early stores), and critical stock/overstock risks
         if daily_ops is not None and len(daily_ops) < 8:

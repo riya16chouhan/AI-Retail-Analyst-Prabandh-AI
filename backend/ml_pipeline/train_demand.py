@@ -361,8 +361,6 @@ def train_demand_models(user_id: int = 1) -> dict:
             "per_sku_eval": per_sku_eval,
         }
         joblib.dump(artifact, model_dir / "demand_ml.joblib", compress=3)
-        if user_id == 1:
-            joblib.dump(artifact, settings.MODEL_DIR / "demand_ml.joblib", compress=3)
         del artifact, train_df, test_df, test_eval_df, daily_eval
         gc.collect()
 
